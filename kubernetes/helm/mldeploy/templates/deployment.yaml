@@ -1,0 +1,123 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "mldeploy.fullname" . }}
+  labels:
+    {{- include "mldeploy.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "mldeploy.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "mldeploy.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "mldeploy.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+      - name: {{ .Chart.Name }}
+        securityContext:
+          {{- toYaml .Values.securityContext | nindent 12 }}
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        ports:
+        - name: http
+          containerPort: {{ .Values.config.apiPort }}
+          protocol: TCP
+        env:
+        - name: API_HOST
+          value: {{ .Values.config.apiHost | quote }}
+        - name: API_PORT
+          value: {{ .Values.config.apiPort | quote }}
+        - name: API_WORKERS
+          value: {{ .Values.config.apiWorkers | quote }}
+        - name: DATABASE_URL
+          value: {{ .Values.config.databaseUrl | quote }}
+        - name: REDIS_URL
+          value: {{ .Values.config.redisUrl | quote }}
+        - name: CELERY_BROKER_URL
+          value: {{ .Values.config.celeryBrokerUrl | quote }}
+        - name: CELERY_RESULT_BACKEND
+          value: {{ .Values.config.celeryResultBackend | quote }}
+        - name: S3_ENDPOINT_URL
+          value: {{ .Values.config.s3EndpointUrl | quote }}
+        - name: S3_BUCKET
+          value: {{ .Values.config.s3Bucket | quote }}
+        - name: MODEL_CACHE_DIR
+          value: {{ .Values.config.modelCacheDir | quote }}
+        - name: ENABLE_METRICS
+          value: {{ .Values.config.enableMetrics | quote }}
+        - name: ENABLE_TRACING
+          value: {{ .Values.config.enableTracing | quote }}
+        {{- if .Values.config.s3AccessKey }}
+        - name: S3_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ include "mldeploy.fullname" . }}-secrets
+              key: s3-access-key
+        {{- end }}
+        {{- if .Values.config.s3SecretKey }}
+        - name: S3_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ include "mldeploy.fullname" . }}-secrets
+              key: s3-secret-key
+        {{- end }}
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 2
+        resources:
+          {{- toYaml .Values.resources | nindent 12 }}
+        volumeMounts:
+        - name: model-cache
+          mountPath: {{ .Values.config.modelCacheDir }}
+        {{- if .Values.persistence.enabled }}
+        - name: model-storage
+          mountPath: /data/models
+        {{- end }}
+      volumes:
+      - name: model-cache
+        emptyDir: {}
+      {{- if .Values.persistence.enabled }}
+      - name: model-storage
+        persistentVolumeClaim:
+          claimName: {{ include "mldeploy.fullname" . }}-pvc
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
